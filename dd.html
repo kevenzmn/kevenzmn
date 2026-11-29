@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Apresentação TV</title>
+  <!-- Biblioteca PDF.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    body {
+      background-color: #0a0a0a;
+      color: #ffffff;
+      font-family: system-ui, -apple-system, sans-serif;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      position: relative;
+    }
+
+    #pdf-canvas {
+      max-width: 100%;
+      max-height: 100%;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8);
+    }
+
+    /* Botões de navegação otimizados para TV */
+    .nav-btn {
+      position: fixed;
+      top: 50%;
+      transform: translateY(-50%);
+      background-color: rgba(255, 255, 255, 0.15);
+      color: white;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+      border-radius: 50%;
+      width: 80px;
+      height: 80px;
+      font-size: 36px;
+      cursor: pointer;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      transition: all 0.2s ease;
+      z-index: 10;
+      backdrop-filter: blur(4px);
+    }
+
+    /* Destaque forte ao passar o cursor ou focar com o controle da TV */
+    .nav-btn:hover, .nav-btn:focus {
+      background-color: rgba(255, 255, 255, 0.9);
+      color: #000000;
+      outline: none;
+      transform: translateY(-50%) scale(1.1);
+    }
+
+    .nav-btn:disabled {
+      opacity: 0.15;
+      pointer-events: none;
+    }
+
+    #prev-btn {
+      left: 30px;
+    }
+
+    #next-btn {
+      right: 30px;
+    }
+
+    /* Indicador discreto de página no canto inferior */
+    #page-indicator {
+      position: fixed;
+      bottom: 20px;
+      right: 30px;
+      background-color: rgba(0, 0, 0, 0.6);
+      padding: 8px 16px;
+      border-radius: 20px;
+      font-size: 18px;
+      letter-spacing: 1px;
+      color: rgba(255, 255, 255, 0.7);
+      z-index: 10;
+    }
+
+    #loading {
+      position: absolute;
+      font-size: 24px;
+      color: #aaa;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="loading">Carregando apresentação...</div>
+
+  <!-- Seta Esquerda (Voltar) -->
+  <button id="prev-btn" class="nav-btn" aria-label="Página anterior">&#10094;</button>
+
+  <!-- Área onde o PDF será desenhado -->
+  <canvas id="pdf-canvas"></canvas>
+
+  <!-- Seta Direita (Avançar) -->
+  <button id="next-btn" class="nav-btn" aria-label="Próxima página" autofocus>&#10095;</button>
+
+  <!-- Contador de páginas -->
+  <div id="page-indicator">
+    <span id="page-num">0</span> / <span id="page-count">0</span>
+  </div>
+
+  <script>
+    // ==========================================
+    // CONFIGURAÇÃO: Altere o nome do arquivo aqui
+    // ==========================================
+    const pdfUrl = './images/apresentacao.pdf';
+
+    // Configura o worker do PDF.js
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    let pdfDoc = null,
+        pageNum = 1,
+        pageRendering = false,
+        pageNumPending = null;
+
+    const canvas = document.getElementById('pdf-canvas'),
+          ctx = canvas.getContext('2d'),
+          prevBtn = document.getElementById('prev-btn'),
+          nextBtn = document.getElementById('next-btn'),
+          loadingEl = document.getElementById('loading');
+
+    // Renderiza a página ajustando exatamente ao tamanho da tela da TV
+    function renderPage(num) {
+      pageRendering = true;
+
+      pdfDoc.getPage(num).then(function(page) {
+        // Calcula a escala ideal para caber 100% na tela sem cortes
+        const unscaledViewport = page.getViewport({ scale: 1 });
+        const scaleX = window.innerWidth / unscaledViewport.width;
+        const scaleY = window.innerHeight / unscaledViewport.height;
+        const scale = Math.min(scaleX, scaleY);
+
+        // Multiplica pelo devicePixelRatio para manter nitidez máxima em TVs 4K/FullHD
+        const outputScale = window.devicePixelRatio || 1;
+        const viewport = page.getViewport({ scale: scale });
+
+        canvas.width = Math.floor(viewport.width * outputScale);
+        canvas.height = Math.floor(viewport.height * outputScale);
+        canvas.style.width = Math.floor(viewport.width) + "px";
+        canvas.style.height = Math.floor(viewport.height) + "px";
+
+        const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null;
+
+        const renderContext = {
+          canvasContext: ctx,
+          transform: transform,
+          viewport: viewport
+        };
+
+        const renderTask = page.render(renderContext);
+
+        renderTask.promise.then(function() {
+          pageRendering = false;
+          loadingEl.style.display = 'none';
+
+          if (pageNumPending !== null) {
+            renderPage(pageNumPending);
+            pageNumPending = null;
+          }
+        });
+      });
+
+      // Atualiza contadores e estado dos botões
+      document.getElementById('page-num').textContent = num;
+      prevBtn.disabled = (num <= 1);
+      nextBtn.disabled = (num >= pdfDoc.numPages);
+    }
+
+    function queueRenderPage(num) {
+      if (pageRendering) {
+        pageNumPending = num;
+      } else {
+        renderPage(num);
+      }
+    }
+
+    function onPrevPage() {
+      if (pageNum <= 1) return;
+      pageNum--;
+      queueRenderPage(pageNum);
+    }
+
+    function onNextPage() {
+      if (pageNum >= pdfDoc.numPages) return;
+      pageNum++;
+      queueRenderPage(pageNum);
+    }
+
+    // Eventos de clique nos botões
+    prevBtn.addEventListener('click', onPrevPage);
+    nextBtn.addEventListener('click', onNextPage);
+
+    // Suporte para setas físicas do controle remoto / teclado
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+        onNextPage();
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        onPrevPage();
+      }
+    });
+
+    // Reajusta o tamanho caso a janela da TV mude de resolução
+    window.addEventListener('resize', () => {
+      if (pdfDoc) queueRenderPage(pageNum);
+    });
+
+    // Carrega o documento PDF
+    pdfjsLib.getDocument(pdfUrl).promise.then(function(pdfDoc_) {
+      pdfDoc = pdfDoc_;
+      document.getElementById('page-count').textContent = pdfDoc.numPages;
+      renderPage(pageNum);
+    }).catch(function(error) {
+      loadingEl.textContent = 'Erro ao carregar o PDF. Verifique o caminho: ' + pdfUrl;
+      console.error(error);
+    });
+  </script>
+</body>
+</html>
