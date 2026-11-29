@@ -13,17 +13,18 @@
       user-select: none;
     }
 
-    body {
+    html, body {
       background-color: #0b0d10;
       color: #f3f4f6;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       width: 100vw;
       height: 100vh;
       overflow: hidden;
+      overscroll-behavior: none;
       position: relative;
     }
 
-    /* Área central dedicada exclusivamente ao PDF */
+    /* Área central dedicada exclusivamente ao PDF, sempre centralizada */
     #stage {
       position: fixed;
       top: 0;
@@ -34,9 +35,11 @@
       justify-content: center;
       align-items: center;
       padding: 16px;
+      overflow: hidden;
     }
 
     #pdf-canvas {
+      display: block;
       max-width: 100%;
       max-height: 100%;
       box-shadow: 0 12px 36px rgba(0, 0, 0, 0.85);
@@ -201,7 +204,7 @@
 </head>
 <body>
 
-  <div id="key-hint">Setas / volume / OK</div>
+  <div id="key-hint">Canal + / - • Setas • OK</div>
 
   <div id="stage">
     <div id="loading">Carregando apresentação...</div>
@@ -243,7 +246,10 @@
     let pdfDoc = null,
         pageNum = 1,
         pageRendering = false,
-        pageNumPending = null;
+        pageNumPending = null,
+        lastStepTime = 0;
+
+    const STEP_COOLDOWN_MS = 350;
 
     const stage = document.getElementById('stage'),
           canvas = document.getElementById('pdf-canvas'),
@@ -262,6 +268,12 @@
       pageTotalEl.textContent = '/ ' + pdfDoc.numPages;
       prevBtn.disabled = (pageNum <= 1);
       nextBtn.disabled = (pageNum >= pdfDoc.numPages);
+    }
+
+    function keepCentered() {
+      window.scrollTo(0, 0);
+      stage.scrollTop = 0;
+      stage.scrollLeft = 0;
     }
 
     function renderPage(num) {
@@ -287,17 +299,16 @@
 
         const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null;
 
-        const renderContext = {
+        const renderTask = page.render({
           canvasContext: ctx,
           transform: transform,
           viewport: viewport
-        };
-
-        const renderTask = page.render(renderContext);
+        });
 
         renderTask.promise.then(function() {
           pageRendering = false;
           loadingEl.style.display = 'none';
+          keepCentered();
 
           if (pageNumPending !== null) {
             const nextToRender = pageNumPending;
@@ -308,6 +319,7 @@
       });
 
       updateControlsUI();
+      keepCentered();
     }
 
     function goToPage(targetPage) {
@@ -321,6 +333,8 @@
       if (parsed > pdfDoc.numPages) parsed = pdfDoc.numPages;
 
       pageNum = parsed;
+      keepCentered();
+
       if (pageRendering) {
         pageNumPending = pageNum;
       } else {
@@ -355,37 +369,56 @@
       }
     });
 
+    // Canal + / - (e eventos de rolagem mapeados para canal na TV) + setas
     document.addEventListener('keydown', function(e) {
       if (document.activeElement === pageInput) return;
 
       const nextKeys = [
+        'ChannelUp',
         'ArrowRight',
         'PageDown',
-        'ChannelUp',
-        'MediaTrackNext',
-        'AudioVolumeUp',
-        'VolumeUp'
+        'MediaTrackNext'
       ];
 
       const prevKeys = [
+        'ChannelDown',
         'ArrowLeft',
         'PageUp',
-        'ChannelDown',
-        'MediaTrackPrevious',
-        'AudioVolumeDown',
-        'VolumeDown'
+        'MediaTrackPrevious'
       ];
 
-      if (nextKeys.includes(e.key) || e.keyCode === 447 || e.keyCode === 175) {
+      if (nextKeys.includes(e.key) || e.keyCode === 427 || e.keyCode === 34) {
         e.preventDefault();
         onNextPage();
-      } else if (prevKeys.includes(e.key) || e.keyCode === 448 || e.keyCode === 174) {
+      } else if (prevKeys.includes(e.key) || e.keyCode === 428 || e.keyCode === 33) {
         e.preventDefault();
         onPrevPage();
       }
     }, { passive: false });
 
+    // Converte qualquer scroll/wheel em troca de 1 página mantendo o centro
+    window.addEventListener('wheel', function(e) {
+      if (document.activeElement === pageInput) return;
+      e.preventDefault();
+      keepCentered();
+
+      const now = Date.now();
+      if (now - lastStepTime < STEP_COOLDOWN_MS) return;
+
+      if (Math.abs(e.deltaY) < 4) return;
+      lastStepTime = now;
+
+      if (e.deltaY > 0) {
+        onNextPage();
+      } else if (e.deltaY < 0) {
+        onPrevPage();
+      }
+    }, { passive: false });
+
+    window.addEventListener('scroll', keepCentered, { passive: true });
+
     window.addEventListener('resize', () => {
+      keepCentered();
       if (pdfDoc) {
         if (pageRendering) {
           pageNumPending = pageNum;
